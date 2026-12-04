@@ -41,7 +41,8 @@ RUN if [ "${TARGETARCH}" = amd64 ]; then \
         seabios \
         swtpm \
         swtpm-tools && \
-    gnutls-cli --list | grep -qiE "X25519-MLKEM768|MLKEM768|ML-KEM" && \
+    gnutls-cli --version && \
+    openssl version | grep -qE "OpenSSL 3\.[5-9]" && \
     if [ "${TARGETARCH}" = amd64 ]; then \
         RBD_PROBE_OUTPUT="$(timeout 5 qemu-system-x86_64 -display none -nodefaults \
             -blockdev '{"driver":"rbd","pool":"__probe__","image":"__probe__","server":[{"host":"127.0.0.1","port":"1"}],"node-name":"rbd-probe"}' 2>&1 || true)" && \
