@@ -10,7 +10,12 @@ RUN groupadd -g 42424 nova && \
     useradd -u 42424 -g 42424 -M -d /var/lib/nova -s /usr/sbin/nologin -c "Nova User" nova && \
     mkdir -p /etc/nova /var/log/nova /var/lib/nova /var/cache/nova && \
     chown -Rv nova:nova /etc/nova /var/log/nova /var/lib/nova /var/cache/nova
-RUN apt-get update -qq && \
+RUN if [ "${TARGETARCH}" = amd64 ]; then \
+        QEMU_SYSTEM_PKG=qemu-system-x86; \
+    else \
+        QEMU_SYSTEM_PKG=qemu-system-arm; \
+    fi && \
+    apt-get update -qq && \
     apt-get install -qq -y --no-install-recommends \
         apparmor \
         ceph-common \
@@ -32,7 +37,7 @@ RUN apt-get update -qq && \
         pm-utils \
         qemu-block-extra \
         qemu-efi-aarch64 \
-        qemu-kvm \
+        ${QEMU_SYSTEM_PKG} \
         seabios \
         swtpm \
         swtpm-tools && \
