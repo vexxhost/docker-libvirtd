@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: © 2025 VEXXHOST, Inc.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-ARG FROM=ghcr.io/vexxhost/ubuntu-cloud-archive:2025.1@sha256:d68473bdd225faa39ae7571868e0cc59b114c48432102b5702c9904da04f9bbb
+ARG FROM=ghcr.io/vexxhost/ubuntu-cloud-archive:2025.1@sha256:327752663f52c570b4e27a91d27d5caee487ab4102a56aeb45a38d6780c08119
 
 FROM ${FROM} AS qemu-builder
 ARG TARGETARCH
