@@ -7,7 +7,7 @@ ARG FROM=ghcr.io/vexxhost/ubuntu-cloud-archive:main@sha256:811b55dbe6d720b5ce07e
 FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS qemu-builder
 ARG TARGETARCH
 ARG QEMU_COMMIT=fbf7eb55e0814eea2a8a3cbc8eda62680935d69f
-ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost1
+ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost2
 RUN apt-get update && \
     apt-get install --no-install-recommends -y \
         build-essential \
@@ -32,7 +32,7 @@ RUN --network=none TARGETARCH=${TARGETARCH} QEMU_PACKAGE_VERSION=${QEMU_PACKAGE_
 
 FROM ${FROM}
 ARG TARGETARCH
-ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost1
+ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost2
 RUN groupadd -g 42424 nova && \
     useradd -u 42424 -g 42424 -M -d /var/lib/nova -s /usr/sbin/nologin -c "Nova User" nova && \
     mkdir -p /etc/nova /var/log/nova /var/lib/nova /var/cache/nova && \
