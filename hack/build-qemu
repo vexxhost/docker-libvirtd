@@ -28,17 +28,48 @@ dch \
 #       Ubuntu's package is not, so build it like Ubuntu does.
 rm -rf .git
 
+# Only build the target platform's system emulators (arm or x86), skipping
+# user-mode, Xen, and unused architectures since we only ship qemu-block-extra,
+# qemu-system-common, ubuntu-virt, and the platform's qemu-system-* package.
+ARCH="${TARGETARCH:-$(dpkg --print-architecture)}"
+case "${ARCH}" in
+    amd64)
+        SYSTEM_PACKAGE="x86"
+        TARGET_LIST="i386-softmmu,x86_64-softmmu"
+        ;;
+    arm64)
+        SYSTEM_PACKAGE="arm"
+        TARGET_LIST="arm-softmmu,aarch64-softmmu"
+        # arm/aarch64 targets do not enable CONFIG_VIRTIO_VGA or CONFIG_QXL.
+        sed -i '/hw-display-virtio-vga\.so/d' debian/qemu-system-common.install
+        sed -i '/hw-display-virtio-vga-gl\.so/d' debian/qemu-system-modules-opengl.install
+        sed -i '/hw-display-qxl\.so/d' debian/qemu-system-modules-spice.install
+        ;;
+    *)
+        echo "Unsupported TARGETARCH: ${ARCH}" >&2
+        exit 1
+        ;;
+esac
+
+sed -i "s/^system-packages := .*/system-packages := ${SYSTEM_PACKAGE}/" debian/control.mk
+touch -r debian/control debian/control.mk
+
 # NOTE: An arch-only build otherwise takes the linux-user vdso files from an
 #       installed qemu-system-data of the same version. Only system emulator
 #       packages are shipped here, so use the prebuilt upstream ones.
-dpkg-buildpackage --build=any --unsigned-source --unsigned-changes -jauto \
-    --build-profiles=pkg.qemu.use-upstream-vdso
+QEMU_CONFIGURE_OPTIONS="--target-list=${TARGET_LIST}" \
+dpkg-buildpackage \
+    --build=any \
+    --build-profiles=pkg.qemu.use-upstream-vdso,pkg.qemu.omit-user,pkg.qemu.omit-system-xen \
+    --unsigned-source \
+    --unsigned-changes \
+    -jauto
 
 mkdir -p /out
 find .. -maxdepth 1 -type f \
     \( -name 'qemu-block-extra_*_*.deb' -o \
        -name 'qemu-system-common_*_*.deb' -o \
-       -name 'qemu-system-x86_*_*.deb' -o \
+       -name "qemu-system-${SYSTEM_PACKAGE}_*_*.deb" -o \
        -name 'ubuntu-virt_*_*.deb' \) \
     -exec cp -v '{}' /out/ ';'
 
