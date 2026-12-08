@@ -22,7 +22,7 @@ DEBEMAIL="support@vexxhost.com" \
 dch \
     --newversion "${QEMU_PACKAGE_VERSION}" \
     --distribution "$(dpkg-parsechangelog -S Distribution)" \
-    "Preserve legacy AMD SPEC_CTRL and bus-lock-detect guest ABIs for live migration"
+    "Preserve legacy AMD SPEC_CTRL and bus-lock-detect guest ABIs and fix CVE-2026-81628, CVE-2026-17516, and CVE-2026-77913"
 
 # NOTE: QEMU enables -Werror when it is built from a Git checkout, which
 #       Ubuntu's package is not, so build it like Ubuntu does.
