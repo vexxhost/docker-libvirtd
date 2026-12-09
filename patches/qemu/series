@@ -1,2 +1,5 @@
 amd-legacy-spec-ctrl.patch
 amd-legacy-bus-lock-detect.patch
+CVE-2026-81628.patch
+CVE-2026-17516.patch
+CVE-2026-77913.patch
