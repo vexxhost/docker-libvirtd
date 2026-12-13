@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: © 2025 VEXXHOST, Inc.
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-FROM ghcr.io/vexxhost/ubuntu-cloud-archive:2023.2@sha256:01107e7d1b8579168d4937a749dd78662ca89bdaa7f2516ecb8276d6c42c6652
+FROM ghcr.io/vexxhost/ubuntu-cloud-archive:2023.2@sha256:83cfdf14ed3b6164f87155cf4f69eccf71eb9561da8f216cdad3bfd559814117
 RUN groupadd -g 42424 nova && \
     useradd -u 42424 -g 42424 -M -d /var/lib/nova -s /usr/sbin/nologin -c "Nova User" nova && \
     mkdir -p /etc/nova /var/log/nova /var/lib/nova /var/cache/nova && \
