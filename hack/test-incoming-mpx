@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: © 2026 VEXXHOST, Inc.
+# SPDX-License-Identifier: Apache-2.0
+"""Run with KVM lacking MPX, SeaBIOS and a patched QEMU on PATH."""
+
+import os
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+QEMU = os.environ.get('QEMU_BIN', 'qemu-system-x86_64')
+CPU = 'Cascadelake-Server'
+LEGACY = 'pc-i440fx-2.5'
+
+
+def command(machine, cpu):
+    return [QEMU, '-accel', 'kvm', '-machine', machine, '-cpu', cpu + ',check=off',
+            '-nodefaults', '-display', 'none', '-monitor', 'stdio', '-smp', '4,sockets=4',
+            '-m', '384', '-L', '/usr/share/qemu', '-bios', '/usr/share/seabios/bios-256k.bin']
+
+
+def reject(machine, cpu):
+    result = subprocess.run(command(machine, cpu) + ['-incoming', 'defer'],
+                            input='quit\n', capture_output=True, text=True, timeout=10)
+    if result.returncode == 0 or 'Incoming CPU requires MPX' not in result.stderr:
+        raise RuntimeError(f'{machine} {cpu}: expected MPX rejection: {result.stderr}')
+    print(machine, cpu, 'rejected before migration')
+
+
+@contextmanager
+def guest(args, log):
+    with subprocess.Popen(args + ['-debugcon', f'file:{log}'], stdin=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL, text=True) as proc:
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+
+
+def wait_for(proc, condition):
+    deadline = time.monotonic() + 10
+    while not condition():
+        if proc.poll() is not None or time.monotonic() > deadline:
+            raise RuntimeError(f'Guest exited or timed out: {proc.args}')
+        time.sleep(0.05)
+
+
+def migrate(machine, cpu):
+    with tempfile.TemporaryDirectory() as tmp:
+        boot = Path(tmp, 'boot.raw')
+        # sti; xor al,al; loop: hlt; inc al; out 0xe9,al; jmp loop
+        # Each timer interrupt emits the next byte. Reboot resets AL.
+        boot.write_bytes(bytes.fromhex('fb 30 c0 f4 fe c0 e6 e9 eb f9').ljust(510, b'\0')
+                         + b'\x55\xaa')
+        os.truncate(boot, 4 * 1024 * 1024)
+        args = command(machine, cpu) + ['-drive', f'file={boot},format=raw,if=ide,snapshot=on']
+        sock = Path(tmp, 'migration')
+        before, after = Path(tmp, 'source'), Path(tmp, 'destination')
+        with guest(args, before) as src, guest(args + ['-incoming', f'unix:{sock}'], after) as dst:
+            wait_for(src, lambda: before.exists() and before.stat().st_size >= 4)
+            wait_for(dst, sock.is_socket)
+            src.stdin.write(f'migrate -d unix:{sock}\n')
+            src.stdin.flush()
+            wait_for(dst, lambda: after.exists() and after.stat().st_size >= 4)
+            data = before.read_bytes() + after.read_bytes()
+            if any(value != i % 256 for i, value in enumerate(data, 1)):
+                raise RuntimeError(f'Heartbeat discontinuity: {data.hex()}')
+            print(machine, cpu, 'restored with continuous heartbeat', data.hex())
+
+
+if __name__ == '__main__':
+    # The same implicit request must still allow normal VM creation.
+    subprocess.run(command(LEGACY, CPU) + ['-S'], input='quit\n', text=True,
+                   stdout=subprocess.DEVNULL, check=True, timeout=10)
+    reject(LEGACY, CPU)
+    reject('pc-i440fx-4.2', CPU + ',mpx=on')
+    migrate(LEGACY, CPU + ',mpx=off')
+    migrate('pc-i440fx-4.2', CPU)
+    migrate('pc-q35-4.2', CPU)

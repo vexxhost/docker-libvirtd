@@ -1,0 +1,36 @@
+Description: reject incoming KVM guests when MPX would be filtered
+ Legacy PC compatibility properties can request MPX even when it is absent
+ from the CPU XML (QEMU ecb85fe48cac). Do not wait for register restore
+ to discover that the source may have BNDREGS/BNDCSR state. The destination
+ cannot distinguish a source that silently filtered MPX from one exposing it.
+Author: VEXXHOST, Inc. <support@vexxhost.com>
+Forwarded: not-needed
+Last-Update: 2026-12-14
+
+--- a/target/i386/cpu.c
++++ b/target/i386/cpu.c
+@@ -41,6 +41,7 @@
+ #include "exec/address-spaces.h"
+ #include "hw/boards.h"
+ #include "hw/i386/sgx-epc.h"
++#include "sysemu/runstate.h"
+ #endif
+ 
+ #include "disas/capstone.h"
+@@ -7449,6 +7450,16 @@
+ 
+     x86_cpu_filter_features(cpu, cpu->check_cpuid || cpu->enforce_cpuid);
+ 
++#ifdef CONFIG_KVM
++    if (kvm_enabled() && runstate_check(RUN_STATE_INMIGRATE) &&
++        (cpu->filtered_features[FEAT_7_0_EBX] & CPUID_7_0_EBX_MPX)) {
++        error_setg(&local_err, "Incoming CPU requires MPX but destination "
++                   "KVM lacks it; use an MPX-capable destination or cold "
++                   "boot with MPX disabled");
++        goto out;
++    }
++#endif
++
+     if (cpu->enforce_cpuid && x86_cpu_have_filtered_features(cpu)) {
+         error_setg(&local_err,
+                    accel_uses_host_cpuid() ?
