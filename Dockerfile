@@ -4,7 +4,7 @@
 
 ARG FROM=ghcr.io/vexxhost/ubuntu-cloud-archive:main@sha256:14a5f8e71750366c97a17b7b4c364a3b254ca3e53fe31c46cf281b47528378df
 
-FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 AS qemu-builder
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS qemu-builder
 ARG TARGETARCH
 ARG QEMU_COMMIT=fbf7eb55e0814eea2a8a3cbc8eda62680935d69f
 ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost3
