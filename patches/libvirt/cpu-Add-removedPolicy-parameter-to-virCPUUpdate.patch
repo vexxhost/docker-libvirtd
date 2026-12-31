@@ -1,0 +1,251 @@
+From: Jiri Denemark <jdenemar@redhat.com>
+Date: Fri, 26 Apr 2024 09:57:31 +0200
+Subject: cpu: Add removedPolicy parameter to virCPUUpdate
+
+virCPUUpdate check the CPU definition for features that were marked as
+removed in the specified CPU model and explicitly adds those that were
+not mentioned in the definition. So far such features were added with
+VIR_CPU_FEATURE_DISABLE policy, but the caller may want to use a
+different policy in some situations, which is now possible via the
+removedPolicy parameter.
+
+Signed-off-by: Jiri Denemark <jdenemar@redhat.com>
+Origin: backport, https://gitlab.com/libvirt/libvirt/-/commit/30458c6071cd00359de032d393c026dd1b31de17
+Applied-Upstream: 10.4.0
+Comment: Dropped the cpu_loongarch.c hunk (no such driver in 10.0.0) and kept
+ the int return of virCPUDefAddFeatureIfMissing().
+---
+--- a/src/cpu/cpu.c
++++ b/src/cpu/cpu.c
+@@ -557,19 +557,23 @@ virCPUBaseline(virArch arch,
+  * @arch: CPU architecture
+  * @guest: guest CPU definition to be updated
+  * @host: host CPU definition
++ * @removedPolicy: default policy for features removed from the CPU model
+  *
+  * Updates @guest CPU definition possibly taking @host CPU into account. This
+  * is required for maintaining compatibility with older libvirt releases or to
+  * support guest CPU definitions specified relatively to host CPU, such as CPUs
+  * with VIR_CPU_MODE_CUSTOM and optional features or VIR_CPU_MATCH_MINIMUM, or
+- * CPUs with VIR_CPU_MODE_HOST_MODEL.
++ * CPUs with VIR_CPU_MODE_HOST_MODEL. If @guest CPU uses a CPU model which
++ * specifies some features as removed, such features that were not already
++ * present in the @guest CPU definition will be added there with @removedPolicy.
+  *
+  * Returns 0 on success, -1 on error.
+  */
+ int
+ virCPUUpdate(virArch arch,
+              virCPUDef *guest,
+-             const virCPUDef *host)
++             const virCPUDef *host,
++             virCPUFeaturePolicy removedPolicy)
+ {
+     struct cpuArchDriver *driver;
+     bool relative;
+@@ -619,7 +623,7 @@ virCPUUpdate(virArch arch,
+         return -1;
+     }
+ 
+-    if (driver->update(guest, host, relative) < 0)
++    if (driver->update(guest, host, relative, removedPolicy) < 0)
+         return -1;
+ 
+     VIR_DEBUG("model=%s", NULLSTR(guest->model));
+--- a/src/cpu/cpu.h
++++ b/src/cpu/cpu.h
+@@ -81,7 +81,8 @@ typedef virCPUDef *
+ typedef int
+ (*virCPUArchUpdate)(virCPUDef *guest,
+                     const virCPUDef *host,
+-                    bool relative);
++                    bool relative,
++                    virCPUFeaturePolicy removedPolicy);
+ 
+ typedef int
+ (*virCPUArchUpdateLive)(virCPUDef *cpu,
+@@ -229,7 +230,8 @@ virCPUBaseline(virArch arch,
+ int
+ virCPUUpdate(virArch arch,
+              virCPUDef *guest,
+-             const virCPUDef *host)
++             const virCPUDef *host,
++             virCPUFeaturePolicy removedPolicy)
+     ATTRIBUTE_NONNULL(2);
+ 
+ int
+--- a/src/cpu/cpu_arm.c
++++ b/src/cpu/cpu_arm.c
+@@ -448,7 +448,8 @@ virCPUarmGetMap(void)
+ static int
+ virCPUarmUpdate(virCPUDef *guest,
+                 const virCPUDef *host,
+-                bool relative)
++                bool relative,
++                virCPUFeaturePolicy removedPolicy G_GNUC_UNUSED)
+ {
+     g_autoptr(virCPUDef) updated = virCPUDefCopyWithoutModel(guest);
+ 
+--- a/src/cpu/cpu_ppc64.c
++++ b/src/cpu/cpu_ppc64.c
+@@ -651,7 +651,8 @@ virCPUppc64GetHost(virCPUDef *cpu,
+ static int
+ virCPUppc64Update(virCPUDef *guest,
+                   const virCPUDef *host G_GNUC_UNUSED,
+-                  bool relative G_GNUC_UNUSED)
++                  bool relative G_GNUC_UNUSED,
++                  virCPUFeaturePolicy removedPolicy G_GNUC_UNUSED)
+ {
+     /*
+      * - host-passthrough doesn't even get here
+--- a/src/cpu/cpu_riscv64.c
++++ b/src/cpu/cpu_riscv64.c
+@@ -49,7 +49,8 @@ virCPURiscv64ValidateFeatures(virCPUDef
+ static int
+ virCPURiscv64Update(virCPUDef *guest,
+                     const virCPUDef *host,
+-                    bool relative)
++                    bool relative,
++                    virCPUFeaturePolicy removedPolicy G_GNUC_UNUSED)
+ {
+     g_autoptr(virCPUDef) updated = virCPUDefCopyWithoutModel(guest);
+ 
+--- a/src/cpu/cpu_s390.c
++++ b/src/cpu/cpu_s390.c
+@@ -42,7 +42,8 @@ virCPUs390Compare(virCPUDef *host G_GNUC
+ static int
+ virCPUs390Update(virCPUDef *guest,
+                  const virCPUDef *host,
+-                 bool relative)
++                 bool relative,
++                 virCPUFeaturePolicy removedPolicy G_GNUC_UNUSED)
+ {
+     g_autoptr(virCPUDef) updated = virCPUDefCopyWithoutModel(guest);
+     size_t i;
+--- a/src/cpu/cpu_x86.c
++++ b/src/cpu/cpu_x86.c
+@@ -830,30 +830,38 @@ x86DataAddSignature(virCPUx86Data *data,
+ 
+ 
+ /*
+- * Disables features removed from the CPU @model unless they are already
+- * mentioned in @cpu to make sure these features will always be explicitly
+- * listed in the CPU definition.
++ * Adds features removed from the CPU @model to @cpu with a specified @policy
++ * unless the features were already explicitly mentioned in @cpu.
+  */
+ static int
+-virCPUx86DisableRemovedFeatures(virCPUDef *cpu,
+-                                virCPUx86Model *model)
++virCPUx86AddRemovedFeatures(virCPUDef *cpu,
++                            virCPUx86Model *model,
++                            virCPUFeaturePolicy policy)
+ {
+-    char **feat = model->removedFeatures;
++    char **feat;
+ 
+-    if (!feat)
+-        return 0;
+-
+-    while (*feat) {
+-        if (virCPUDefAddFeatureIfMissing(cpu, *feat, VIR_CPU_FEATURE_DISABLE) < 0)
++    for (feat = model->removedFeatures; feat && *feat; feat++) {
++        if (virCPUDefAddFeatureIfMissing(cpu, *feat, policy) < 0)
+             return -1;
+-
+-        feat++;
+     }
+ 
+     return 0;
+ }
+ 
+ 
++/*
++ * Disables features removed from the CPU @model unless they are already
++ * mentioned in @cpu to make sure these features will always be explicitly
++ * listed in the CPU definition.
++ */
++static int
++virCPUx86DisableRemovedFeatures(virCPUDef *cpu,
++                                virCPUx86Model *model)
++{
++    return virCPUx86AddRemovedFeatures(cpu, model, VIR_CPU_FEATURE_DISABLE);
++}
++
++
+ static virCPUDef *
+ x86DataToCPU(const virCPUx86Data *data,
+              virCPUx86Model *model,
+@@ -2949,7 +2957,8 @@ x86UpdateHostModel(virCPUDef *guest,
+ static int
+ virCPUx86Update(virCPUDef *guest,
+                 const virCPUDef *host,
+-                bool relative)
++                bool relative,
++                virCPUFeaturePolicy removedPolicy)
+ {
+     g_autoptr(virCPUx86Model) model = NULL;
+     virCPUx86Model *guestModel;
+@@ -2995,7 +3004,7 @@ virCPUx86Update(virCPUDef *guest,
+         return -1;
+     }
+ 
+-    if (virCPUx86DisableRemovedFeatures(guest, guestModel) < 0)
++    if (virCPUx86AddRemovedFeatures(guest, guestModel, removedPolicy) < 0)
+         return -1;
+ 
+     return 0;
+--- a/src/qemu/qemu_domain.c
++++ b/src/qemu/qemu_domain.c
+@@ -6703,7 +6703,8 @@ qemuDomainDefFormatBufInternal(virQEMUDr
+ 
+         if (virCPUUpdate(def->os.arch, def->cpu,
+                          virQEMUCapsGetHostModel(qCaps, def->virtType,
+-                                                 VIR_QEMU_CAPS_HOST_CPU_MIGRATABLE)) < 0)
++                                                 VIR_QEMU_CAPS_HOST_CPU_MIGRATABLE),
++                         VIR_CPU_FEATURE_DISABLE) < 0)
+             return -1;
+     }
+ 
+--- a/src/qemu/qemu_process.c
++++ b/src/qemu/qemu_process.c
+@@ -6250,7 +6250,8 @@ qemuProcessUpdateGuestCPU(virDomainDef *
+ 
+         if (virCPUUpdate(def->os.arch, def->cpu,
+                          virQEMUCapsGetHostModel(qemuCaps, def->virtType,
+-                                                 VIR_QEMU_CAPS_HOST_CPU_MIGRATABLE)) < 0)
++                                                 VIR_QEMU_CAPS_HOST_CPU_MIGRATABLE),
++                         VIR_CPU_FEATURE_DISABLE) < 0)
+             return -1;
+ 
+         cpuModels = virQEMUCapsGetCPUModels(qemuCaps, def->virtType, NULL, NULL);
+@@ -8911,7 +8912,8 @@ qemuProcessRefreshCPU(virQEMUDriver *dri
+         virCPUDefCopyModelFilter(cpu, hostmig, false, virQEMUCapsCPUFilterFeatures,
+                                  &host->arch);
+ 
+-        if (virCPUUpdate(vm->def->os.arch, vm->def->cpu, cpu) < 0)
++        if (virCPUUpdate(vm->def->os.arch, vm->def->cpu, cpu,
++                         VIR_CPU_FEATURE_DISABLE) < 0)
+             return -1;
+ 
+         if (qemuProcessUpdateCPU(vm, VIR_ASYNC_JOB_NONE) < 0)
+--- a/tests/cputest.c
++++ b/tests/cputest.c
+@@ -236,7 +236,7 @@ cpuTestGuestCPU(const void *arg)
+         goto cleanup;
+     }
+ 
+-    if (virCPUUpdate(host->arch, cpu, host) < 0 ||
++    if (virCPUUpdate(host->arch, cpu, host, VIR_CPU_FEATURE_DISABLE) < 0 ||
+         virCPUTranslate(host->arch, cpu, data->models) < 0) {
+         ret = -1;
+         goto cleanup;
+@@ -363,7 +363,7 @@ cpuTestUpdate(const void *arg)
+     if (!(migHost = virCPUCopyMigratable(data->arch, host)))
+         return -1;
+ 
+-    if (virCPUUpdate(host->arch, cpu, migHost) < 0)
++    if (virCPUUpdate(host->arch, cpu, migHost, VIR_CPU_FEATURE_DISABLE) < 0)
+         return -1;
+ 
+     result = g_strdup_printf("%s+%s", data->host, data->name);
