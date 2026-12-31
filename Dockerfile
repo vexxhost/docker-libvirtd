@@ -4,10 +4,7 @@
 
 ARG FROM=ghcr.io/vexxhost/ubuntu-cloud-archive:2026.1@sha256:9860ae85b2e9d9044bf56e51f21db25770210f881ea6e69503192f2feb971b7e
 
-FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS qemu-builder
-ARG TARGETARCH
-ARG QEMU_COMMIT=fbf7eb55e0814eea2a8a3cbc8eda62680935d69f
-ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost3
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS deb-builder
 RUN apt-get update && \
     apt-get install --no-install-recommends -y \
         build-essential \
@@ -15,6 +12,11 @@ RUN apt-get update && \
         equivs \
         git \
         quilt
+
+FROM deb-builder AS qemu-builder
+ARG TARGETARCH
+ARG QEMU_COMMIT=fbf7eb55e0814eea2a8a3cbc8eda62680935d69f
+ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost3
 WORKDIR /src/qemu
 RUN git init && \
     git remote add origin https://git.launchpad.net/ubuntu/+source/qemu && \
@@ -30,14 +32,33 @@ COPY patches/qemu /patches/qemu
 COPY hack/build-qemu /usr/local/bin/build-qemu
 RUN --network=none TARGETARCH=${TARGETARCH} QEMU_PACKAGE_VERSION=${QEMU_PACKAGE_VERSION} build-qemu
 
+FROM deb-builder AS libvirt-builder
+ARG LIBVIRT_COMMIT=423262d94f5bc13b118838244f21ed3f0fc008bb
+ARG LIBVIRT_PACKAGE_VERSION=10.0.0-2ubuntu8.20+vexxhost1
+WORKDIR /src/libvirt
+RUN git init && \
+    git remote add origin https://git.launchpad.net/ubuntu/+source/libvirt && \
+    git fetch --depth=1 origin ${LIBVIRT_COMMIT} && \
+    git checkout --detach FETCH_HEAD && \
+    mk-build-deps \
+        --install \
+        --remove \
+        --tool 'apt-get -y --no-install-recommends' \
+        debian/control
+COPY patches/libvirt /patches/libvirt
+COPY hack/build-libvirt /usr/local/bin/build-libvirt
+RUN --network=none LIBVIRT_PACKAGE_VERSION=${LIBVIRT_PACKAGE_VERSION} build-libvirt
+
 FROM ${FROM}
 ARG TARGETARCH
 ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost3
+ARG LIBVIRT_PACKAGE_VERSION=10.0.0-2ubuntu8.20+vexxhost1
 RUN groupadd -g 42424 nova && \
     useradd -u 42424 -g 42424 -M -d /var/lib/nova -s /usr/sbin/nologin -c "Nova User" nova && \
     mkdir -p /etc/nova /var/log/nova /var/lib/nova /var/cache/nova && \
     chown -Rv nova:nova /etc/nova /var/log/nova /var/lib/nova /var/cache/nova
 RUN --mount=type=bind,from=qemu-builder,source=/out,target=/qemu-debs,ro \
+    --mount=type=bind,from=libvirt-builder,source=/out,target=/libvirt-debs,ro \
     apt-get update -qq && \
     apt-get install -qq -y --no-install-recommends \
         apparmor \
@@ -50,8 +71,6 @@ RUN --mount=type=bind,from=qemu-builder,source=/out,target=/qemu-debs,ro \
         ipxe-qemu-256k-compat-efi-roms \
         kmod \
         libtpms0 \
-        libvirt-clients \
-        libvirt-daemon-system \
         mdevctl \
         openssh-client \
         openvswitch-switch \
@@ -63,7 +82,11 @@ RUN --mount=type=bind,from=qemu-builder,source=/out,target=/qemu-debs,ro \
         seabios \
         swtpm \
         swtpm-tools \
+        /libvirt-debs/*.deb \
         /qemu-debs/*.deb && \
+    for PACKAGE in libvirt0 libvirt-clients libvirt-daemon libvirt-daemon-driver-qemu libvirt-daemon-system; do \
+        test "$(dpkg-query -W -f='${Version}' "${PACKAGE}")" = "${LIBVIRT_PACKAGE_VERSION}" || exit 1; \
+    done && \
     test "$(dpkg-query -W -f='${Version}' qemu-block-extra)" = "${QEMU_PACKAGE_VERSION}" && \
     test "$(dpkg-query -W -f='${Version}' qemu-system-common)" = "${QEMU_PACKAGE_VERSION}" && \
     if [ "${TARGETARCH}" = amd64 ]; then \
