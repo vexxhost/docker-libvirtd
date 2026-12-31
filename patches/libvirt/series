@@ -1,0 +1,2 @@
+cpu-Add-removedPolicy-parameter-to-virCPUUpdate.patch
+qemu-Enable-removing-features-from-CPU-models.patch

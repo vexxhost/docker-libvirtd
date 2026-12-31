@@ -1,0 +1,56 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: © 2026 VEXXHOST, Inc.
+# SPDX-License-Identifier: Apache-2.0
+
+set -euxo pipefail
+
+: "${LIBVIRT_PACKAGE_VERSION:?LIBVIRT_PACKAGE_VERSION must be set}"
+
+export QUILT_PATCHES=debian/patches
+quilt push -a
+
+while read -r patch; do
+    [[ -n "${patch}" && "${patch}" != \#* ]] || continue
+    install -m 0644 "/patches/libvirt/${patch}" "debian/patches/${patch}"
+    printf '%s\n' "${patch}" >> debian/patches/series
+done < /patches/libvirt/series
+
+quilt push -a --fuzz=0 --leave-rejects
+
+DEBFULLNAME="VEXXHOST Libvirt Maintainers" \
+DEBEMAIL="support@vexxhost.com" \
+dch \
+    --newversion "${LIBVIRT_PACKAGE_VERSION}" \
+    --distribution "$(dpkg-parsechangelog -S Distribution)" \
+    "Keep features removed from a CPU model enabled for incoming guests that do not list them"
+
+# NOTE: libvirt enables -Werror when it is built from a Git checkout, which
+#       Ubuntu's package is not, so build it like Ubuntu does.
+rm -rf .git
+
+# The architecture-independent packages are needed as well, since
+# libvirt-daemon-system depends on their exact version. This also runs
+# libvirt's unit tests.
+dpkg-buildpackage \
+    --build=binary \
+    --unsigned-source \
+    --unsigned-changes \
+    -jauto
+
+PACKAGES=(
+    libvirt0
+    libvirt-clients
+    libvirt-daemon
+    libvirt-daemon-config-network
+    libvirt-daemon-config-nwfilter
+    libvirt-daemon-driver-qemu
+    libvirt-daemon-system
+    libvirt-daemon-system-systemd
+)
+
+mkdir -p /out
+for package in "${PACKAGES[@]}"; do
+    cp -v ../"${package}"_*.deb /out/
+done
+
+test "$(find /out -maxdepth 1 -type f -name '*.deb' | wc -l)" -eq "${#PACKAGES[@]}"
