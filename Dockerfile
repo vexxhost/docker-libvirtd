@@ -4,10 +4,7 @@
 
 ARG FROM=ghcr.io/vexxhost/ubuntu-cloud-archive:main@sha256:14a5f8e71750366c97a17b7b4c364a3b254ca3e53fe31c46cf281b47528378df
 
-FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS qemu-builder
-ARG TARGETARCH
-ARG QEMU_COMMIT=fbf7eb55e0814eea2a8a3cbc8eda62680935d69f
-ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost3
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS deb-builder
 RUN apt-get update && \
     apt-get install --no-install-recommends -y \
         build-essential \
@@ -15,6 +12,11 @@ RUN apt-get update && \
         equivs \
         git \
         quilt
+
+FROM deb-builder AS qemu-builder
+ARG TARGETARCH
+ARG QEMU_COMMIT=fbf7eb55e0814eea2a8a3cbc8eda62680935d69f
+ARG QEMU_PACKAGE_VERSION=1:8.2.2+ds-0ubuntu1.20+vexxhost3
 WORKDIR /src/qemu
 RUN git init && \
     git remote add origin https://git.launchpad.net/ubuntu/+source/qemu && \
@@ -30,16 +32,9 @@ COPY patches/qemu /patches/qemu
 COPY hack/build-qemu /usr/local/bin/build-qemu
 RUN --network=none TARGETARCH=${TARGETARCH} QEMU_PACKAGE_VERSION=${QEMU_PACKAGE_VERSION} build-qemu
 
-FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS libvirt-builder
+FROM deb-builder AS libvirt-builder
 ARG LIBVIRT_COMMIT=423262d94f5bc13b118838244f21ed3f0fc008bb
 ARG LIBVIRT_PACKAGE_VERSION=10.0.0-2ubuntu8.20+vexxhost1
-RUN apt-get update && \
-    apt-get install --no-install-recommends -y \
-        build-essential \
-        devscripts \
-        equivs \
-        git \
-        quilt
 WORKDIR /src/libvirt
 RUN git init && \
     git remote add origin https://git.launchpad.net/ubuntu/+source/libvirt && \
